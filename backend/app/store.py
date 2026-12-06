@@ -32,16 +32,29 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        """单模块写事务；保留原有调用方式，内部复用多模块事务。"""
+        with self.edit_many([module]):
+            yield
+
+    @contextmanager
+    def edit_many(self, modules):
+        """一次事务里读写多个模块。
+
+        责任移交会同时改动监管档案、管控措施和续查联，必须让这些模块
+        看到同一份快照，否则并发提交时会出现两份办理资格或两条整改检查。
+        """
+        names = sorted({name for name in modules if name})
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {name: self.read(db, name) for name in names}
+            token = self.active.set((db, records))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records
+                for name in names:
+                    db.execute(
+                        "INSERT OR REPLACE INTO modules (name, records) VALUES (?,?)",
+                        (name, json.dumps(records[name], ensure_ascii=False)),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -58,8 +71,10 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module in records:
+                return records[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

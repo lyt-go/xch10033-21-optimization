@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -44,6 +44,19 @@ def _find_by_field(module: str, field: str, value: str) -> list[dict[str, Any]]:
 
 def _partial_match(module: str, field: str, value: str) -> list[dict[str, Any]]:
     return [row for row in store.rows(module) if value.casefold() in str(row.get(field, "")).casefold()]
+
+
+def _control_row(row: dict[str, Any]) -> dict[str, Any]:
+    """地块链路里的管控档案要和管控措施页面看到同一份续查联状态。"""
+    from app.services.control_measure import _control_view
+
+    return _control_view(dict(row))
+
+
+def _slip_detail(row: dict[str, Any]) -> dict[str, Any]:
+    from app.services.supervision import slip_detail
+
+    return slip_detail(dict(row))
 
 
 @app.get("/api/cross-link/dashboard")
@@ -165,7 +178,13 @@ def cross_link_by_plot(plot_number: str = Query(..., description="地块编号�
             for ea in _partial_match("effect_assess", "关联方案", f"REMEDY-{plan['id']:03d}")
         ]
 
-        result["chains"]["control_measure"] = _find_by_field("control_measure", "关联地块", plot_number)
+        result["chains"]["control_measure"] = [
+            _control_row(row) for row in _find_by_field("control_measure", "关联地块", plot_number)
+        ]
+        result["chains"]["supervision_slip"] = [
+            _slip_detail(row)
+            for row in _find_by_field("supervision_slip", "关联地块", plot_number)
+        ]
         result["chains"]["monitor_well"] = _find_by_field("monitor_well", "关联地块", plot_number)
         well_ids = [w.get("井位编号", "") for w in result["chains"]["monitor_well"] if w.get("井位编号")]
         result["chains"]["groundwater_test"] = [gt for wid in well_ids for gt in _find_by_field("groundwater_test", "关联监测井", wid)]
@@ -233,6 +252,20 @@ def management_overview():
             "pending": sum(1 for r in rows if r.get("pending")),
             "by_status": by_status,
         })
+    return result
+
+
+@app.get("/api/cross-link/continuation", summary="按原检查编号回看监管续查联")
+def cross_link_continuation(
+    check_number: str = Query(..., description="原检查编号，如 SUP-2026-0001"),
+    unit: str | None = Query(default=None, description="按有效责任人过滤可办理分段"),
+):
+    """原检查号是稳定入口：翻页、回到筛选、收到移交后都能按原编号回看。"""
+    from app.services.supervision import continuation_by_check
+
+    result = continuation_by_check(check_number, unit or "")
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"检查编号 {check_number} 不存在或已归档")
     return result
 
 

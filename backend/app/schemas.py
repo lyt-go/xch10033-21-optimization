@@ -29,3 +29,7 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 企业监管续查联需要显式指定办理单位和分段；其他模块忽略这两个字段。
+    unit: str | None = None
+    segments: list[str] | None = None
+    conclusion: str | None = None

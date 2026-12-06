@@ -1,24 +1,37 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type { ActionResult, ContinuationView, EntryRow, OverviewResult, PageResult } from '@/data/types'
 
 export { moduleMeta }
 
 export async function listEntries(
   key: string,
   filters: Record<string, string> = {},
+  page = 1,
+  size = 200,
 ): Promise<PageResult> {
   const query = new URLSearchParams(filters)
-  query.set('size', '200')
+  query.set('size', String(size))
+  query.set('page', String(page))
+  const response = await request(`/api/${key}?${query}`)
+  if (!response.ok) throw new Error('业务数据读取失败')
+  const result: PageResult = await response.json()
+  return result
+}
+
+/** 工作台一次性取全量（兼容原有调用），翻页场景直接调用 listEntries。 */
+export async function listAllEntries(
+  key: string,
+  filters: Record<string, string> = {},
+): Promise<PageResult> {
   const items: EntryRow[] = []
+  let total = 0
   for (let page = 1; ; page++) {
-    query.set('page', String(page))
-    const response = await request(`/api/${key}?${query}`)
-    if (!response.ok) throw new Error('业务数据读取失败')
-    const result: PageResult = await response.json()
+    const result = await listEntries(key, filters, page)
     items.push(...result.items)
-    if (!result.items.length || items.length >= result.total) {
-      return { ...result, items, total: items.length }
+    total = result.total
+    if (!result.items.length || items.length >= total) {
+      return { ...result, items, total }
     }
   }
 }
@@ -38,11 +51,24 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  context: { unit?: string; segments?: string[]; conclusion?: string; remark?: string } = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, ...context }),
   })
+  return await response.json()
+}
+
+/** 按原检查编号回看续查联：翻页、回到筛选、收到移交后仍是稳定入口。 */
+export async function loadContinuation(
+  checkNumber: string,
+  unit = '',
+): Promise<ContinuationView> {
+  const query = new URLSearchParams({ check_number: checkNumber })
+  if (unit) query.set('unit', unit)
+  const response = await request(`/api/cross-link/continuation?${query}`)
+  if (!response.ok) throw new Error(`检查编号 ${checkNumber} 不存在或已归档`)
   return await response.json()
 }
 

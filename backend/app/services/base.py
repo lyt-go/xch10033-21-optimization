@@ -48,6 +48,13 @@ class BaseModuleService:
         with store.edit(self.MODULE):
             return self._create_entry(values)
 
+    def create_entry_with_context(
+        self, values: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, list[str], bool]:
+        """登记入口的上下文返回值：第三位表示缺字段失败，False 表示业务拒绝。"""
+        entry, missing = self.create_entry(values)
+        return entry, missing, bool(missing)
+
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
             field for field in self.REQUIRED_FIELDS
@@ -67,6 +74,19 @@ class BaseModuleService:
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
             return self._run_action(entry_id, action)
+
+    def run_action_with_context(
+        self,
+        entry_id: int,
+        action: str,
+        *,
+        unit: str | None = None,
+        segments: list[str] | None = None,
+        conclusion: str | None = None,
+        remark: str | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """带上下文的动作入口；默认忽略上下文，由需要显式办理单位的模块覆盖。"""
+        return self.run_action(entry_id, action)
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
